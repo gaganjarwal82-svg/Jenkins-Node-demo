@@ -1,3 +1,4 @@
+
 pipeline {
 
     agent any
@@ -12,6 +13,10 @@ pipeline {
         disableConcurrentBuilds()
     }
 
+    environment {
+        PROJECT_DIR = 'Thunder/04 Devops/Lecture 10/jenkins-node-demo'
+    }
+
     stages {
 
         stage('Checkout') {
@@ -22,31 +27,40 @@ pipeline {
 
         stage('Install Dependencies') {
             steps {
-                sh 'npm ci'
+                dir("${PROJECT_DIR}") {
+                    sh 'npm ci'
+                }
             }
         }
 
         stage('Lint') {
             steps {
-                sh 'npm run lint'
+                dir("${PROJECT_DIR}") {
+                    sh 'npm run lint'
+                }
             }
         }
 
         stage('Tests') {
             steps {
-                sh 'npm run test:ci'
+                dir("${PROJECT_DIR}") {
+                    sh 'npm run test:ci'
+                }
             }
 
             post {
                 always {
-                    junit testResults: 'reports/junit/junit.xml'
+                    junit allowEmptyResults: true,
+                          testResults: "${PROJECT_DIR}/reports/junit/junit.xml"
                 }
             }
         }
 
         stage('Build') {
             steps {
-                sh 'npm run build'
+                dir("${PROJECT_DIR}") {
+                    sh 'npm run build'
+                }
             }
         }
 
@@ -54,7 +68,8 @@ pipeline {
             steps {
                 sh '''
                     tar -czf node-demo-${BUILD_NUMBER}.tar.gz \
-                        dist package.json package-lock.json
+                    -C "$PROJECT_DIR" \
+                    dist package.json package-lock.json
                 '''
 
                 archiveArtifacts artifacts: "node-demo-${BUILD_NUMBER}.tar.gz"
@@ -62,23 +77,17 @@ pipeline {
         }
 
         stage('Deploy') {
-
             when {
                 branch 'main'
             }
 
             steps {
-
                 sh '''
                     set -e
 
                     DEPLOY_ROOT=/opt/cicd-demo/node
                     RELEASE_DIR="$DEPLOY_ROOT/releases/$BUILD_NUMBER"
 
-                    echo "Deploying build $BUILD_NUMBER"
-                    echo "Release directory: $RELEASE_DIR"
-
-                    rm -rf "$RELEASE_DIR"
                     mkdir -p "$RELEASE_DIR"
 
                     ARTIFACT="node-demo-${BUILD_NUMBER}.tar.gz"
@@ -90,22 +99,15 @@ pipeline {
                     npm ci --omit=dev
 
                     if [ -f "$DEPLOY_ROOT/app.pid" ]; then
-
                         OLD_PID=$(cat "$DEPLOY_ROOT/app.pid" || true)
 
                         if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
-
-                            echo "Stopping old application: $OLD_PID"
-
                             kill "$OLD_PID" || true
-
                             sleep 2
                         fi
                     fi
 
                     ln -sfn "$RELEASE_DIR" "$DEPLOY_ROOT/current"
-
-                    echo "Starting new application"
 
                     JENKINS_NODE_COOKIE=dontKillMe \
                     APP_VERSION="$BUILD_NUMBER" \
@@ -114,17 +116,13 @@ pipeline {
                     > "$DEPLOY_ROOT/app.log" 2>&1 &
 
                     echo $! > "$DEPLOY_ROOT/app.pid"
-
-                    echo "Application PID:"
-                    cat "$DEPLOY_ROOT/app.pid"
                 '''
             }
         }
 
         stage('Smoke Test') {
-
             when {
-                branch 'master'
+                branch 'main'
             }
 
             steps {
@@ -137,7 +135,6 @@ pipeline {
     }
 
     post {
-
         success {
             echo 'PIPELINE SUCCESSFUL'
         }
